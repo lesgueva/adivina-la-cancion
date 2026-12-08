@@ -1,0 +1,130 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "rooms": {
+      "$code": {
+        // Cualquier jugador autenticado (anónimo) que conozca el código puede leer la sala.
+        // No se puede listar /rooms. Las respuestas y las canciones están en /secrets.
+        ".read": "auth != null",
+
+        "meta": {
+          // El controlador es quien ejecuta la lógica de la partida. Se crea con la sala y solo puede
+          // cambiar de manos si el actual está desconectado o lleva más de 20 s sin dar señales.
+          "controller": {
+            ".write": "auth != null && newData.val() === auth.uid && (!data.exists() || (root.child('rooms/' + $code + '/players/' + auth.uid).exists() && (root.child('rooms/' + $code + '/players/' + data.val() + '/online').val() === false || now - root.child('rooms/' + $code + '/players/' + data.val() + '/hb').val() > 20000)))",
+            ".validate": "newData.isString()"
+          },
+          "phase": {
+            ".write": "auth != null && newData.parent().child('controller').val() === auth.uid",
+            ".validate": "newData.isString() && (newData.val() === 'lobby' || newData.val() === 'play' || newData.val() === 'over' || newData.val() === 'final')"
+          },
+          "n": {
+            ".write": "auth != null && newData.parent().child('controller').val() === auth.uid",
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 50"
+          },
+          "rounds": {
+            ".write": "auth != null && newData.parent().child('controller').val() === auth.uid",
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 50"
+          },
+          "gid": {
+            ".write": "auth != null && newData.parent().child('controller').val() === auth.uid",
+            ".validate": "newData.isNumber()"
+          },
+          "theme": {
+            ".write": "auth != null && newData.parent().child('controller').val() === auth.uid",
+            ".validate": "newData.isString() && newData.val().length <= 60"
+          },
+          "createdAt": {
+            ".write": "auth != null && newData.parent().child('controller').val() === auth.uid && !data.exists()",
+            ".validate": "newData.isNumber() && newData.val() === now"
+          },
+          "$other": { ".validate": false }
+        },
+
+        // Cada jugador escribe solo su ficha. Hay 6 plazas numeradas (slots 0-5): para tener ficha hay que
+        // ocupar una plaza libre, y eso limita la sala a 6 jugadores. Solo se entra en el lobby;
+        // quien ya estaba dentro puede volver a conectarse en cualquier momento.
+        "slots": {
+          "$s": {
+            ".write": "auth != null && ((!data.exists() && newData.val() === auth.uid && root.child('rooms/' + $code + '/meta/phase').val() === 'lobby') || (data.val() === auth.uid && (!newData.exists() || newData.val() === auth.uid)))",
+            ".validate": "$s.matches(/^[0-5]$/) && newData.isString()"
+          }
+        },
+        "players": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (data.exists() || root.child('rooms/' + $code + '/meta/phase').val() === 'lobby')",
+            ".validate": "!newData.exists() || (newData.hasChildren(['name', 'joinedAt', 'online', 'hb', 'slot']) && newData.parent().parent().child('slots').child('' + newData.child('slot').val()).val() === $uid)",
+            "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 14" },
+            "joinedAt": { ".validate": "newData.isNumber() && (data.exists() ? newData.val() === data.val() : newData.val() === now)" },
+            "slot": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 5 && (!data.exists() || newData.val() === data.val())" },
+            "online": { ".validate": "newData.isBoolean()" },
+            "hb": { ".validate": "newData.isNumber() && newData.val() === now" },
+            "$other": { ".validate": false }
+          }
+        },
+
+        // Puntos y rachas: solo el controlador.
+        "scores": {
+          ".write": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid",
+          "$uid": {
+            ".validate": "newData.hasChildren(['score', 'streak']) && newData.child('score').isNumber() && newData.child('streak').isNumber()"
+          }
+        },
+
+        // Ronda actual (pública: cartones sin indicar la correcta) y resultados: solo el controlador.
+        "round": {
+          ".write": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid",
+          ".validate": "!newData.exists() || (newData.hasChildren(['n', 'startedAt', 'cards', 'src']) && newData.child('cards').hasChildren(['0', '1', '2', '3', '4', '5', '6', '7']) && !newData.child('cards').hasChild('8'))"
+        },
+        "result": {
+          ".write": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid"
+        },
+        "firsts": {
+          ".write": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid"
+        },
+        "verdicts": {
+          ".write": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid"
+        },
+        "used": {
+          ".write": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid"
+        },
+
+        // Toques: cada jugador escribe el suyo una sola vez por ronda, con la hora del servidor.
+        // El controlador puede borrarlos (revancha).
+        "picks": {
+          ".write": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid",
+          "$n": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && !data.exists() && root.child('rooms/' + $code + '/meta/phase').val() === 'play' && '' + root.child('rooms/' + $code + '/meta/n').val() === $n && root.child('rooms/' + $code + '/players/' + $uid).exists()",
+              ".validate": "newData.hasChildren(['i', 'ts']) && newData.child('i').isNumber() && newData.child('i').val() >= 0 && newData.child('i').val() < 8 && newData.child('ts').val() === now"
+            }
+          }
+        },
+
+        // Petición de «Siguiente»: cualquier jugador de la sala; el controlador la limpia.
+        "nextReq": {
+          ".write": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid",
+          "$n": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && root.child('rooms/' + $code + '/players/' + $uid).exists()",
+              ".validate": "newData.isBoolean()"
+            }
+          }
+        },
+
+        "$other": { ".validate": false }
+      }
+    },
+
+    // Canciones y respuestas correctas: solo las lee y escribe el controlador actual
+    // (al cambiar de controlador, el nuevo las recibe automáticamente).
+    "secrets": {
+      "$code": {
+        ".read": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid",
+        ".write": "auth != null && root.child('rooms/' + $code + '/meta/controller').val() === auth.uid"
+      }
+    }
+  }
+}

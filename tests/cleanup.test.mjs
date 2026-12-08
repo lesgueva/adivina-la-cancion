@@ -1,0 +1,21 @@
+// Prueba del script de limpieza contra el emulador de Realtime Database.
+import { spawnSync } from 'node:child_process';
+const [host, port] = (process.env.FIREBASE_DATABASE_EMULATOR_HOST || '127.0.0.1:9000').split(':');
+const NS = 'demo-adivina-default-rtdb', base = `http://${host}:${port}`;
+const put = (path, v) => fetch(`${base}/${path}.json?ns=${NS}`, { method: 'PUT', headers: { authorization: 'Bearer owner' }, body: JSON.stringify(v) }).then(r => { if (!r.ok) throw new Error('PUT ' + path); });
+const get = path => fetch(`${base}/${path}.json?ns=${NS}`, { headers: { authorization: 'Bearer owner' } }).then(r => r.json());
+const h = 3600e3, now = Date.now();
+await put('rooms/OLD1', { meta: { createdAt: now - 30 * h, phase: 'play' } }); await put('secrets/OLD1', { pool: [1] });
+await put('rooms/NEW1', { meta: { createdAt: now - 2 * h, phase: 'lobby' } }); await put('secrets/NEW1', { pool: [1] });
+await put('rooms/JUNK', { players: { x: { name: 'x' } } });
+await put('secrets/ORPH', { pool: [1] });
+const run = env => spawnSync('node', ['scripts/cleanup-rooms.mjs'], { env: { ...process.env, DB_URL: base, DB_NS: NS, TOKEN: 'owner', ...env }, encoding: 'utf8' });
+let bad = 0; const check = (name, ok) => { console.log(ok ? '  ✓' : '  ✗ FAIL:', name); if (!ok) bad++; };
+console.log('\n== Limpieza de salas ==');
+let r = run({ DRY_RUN: '1' }); check('simulación: no borra nada', !r.status && (await get('rooms/OLD1')) !== null && r.stdout.includes('[simulación] borrar sala OLD1'));
+r = run({});
+check('borra la sala de 30 h y sus secretos', (await get('rooms/OLD1')) === null && (await get('secrets/OLD1')) === null);
+check('conserva la sala de 2 h y sus secretos', (await get('rooms/NEW1')) !== null && (await get('secrets/NEW1')) !== null);
+check('borra restos sin fecha y secretos huérfanos', (await get('rooms/JUNK')) === null && (await get('secrets/ORPH')) === null);
+check('sin DB_URL falla con un mensaje claro', spawnSync('node', ['scripts/cleanup-rooms.mjs'], { env: { PATH: process.env.PATH }, encoding: 'utf8' }).status === 2);
+console.log(`\nRESULTADO limpieza: ${bad ? 'FALLOS ' + bad : 'todo ok'}`); process.exit(bad ? 1 : 0);

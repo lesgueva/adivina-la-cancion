@@ -1,0 +1,56 @@
+name: deploy
+# Publica la web (Firebase Hosting) y las reglas de seguridad de la base de datos.
+# Se lanza al cambiar la aplicación en main y también cuando termina el workflow «infra».
+on:
+  push:
+    branches: [main]
+    paths: ['public/**', 'database.rules.json', 'firebase.json', 'scripts/**', 'package*.json', '.github/workflows/deploy.yml']
+  workflow_run:
+    workflows: [infra]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      TF_VAR_project_id: ${{ vars.GCP_PROJECT_ID }}
+      TF_VAR_manage_database: ${{ vars.MANAGE_DATABASE || 'true' }}
+      TF_VAR_manage_auth: ${{ vars.MANAGE_AUTH || 'true' }}
+      TF_VAR_database_url: ${{ vars.DATABASE_URL || '' }}
+      TF_VAR_database_region: ${{ vars.DATABASE_REGION || 'europe-west1' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - run: npm ci && npm run build
+      - name: Leer la configuración de Firebase desde Terraform
+        working-directory: infra
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.GCP_PROJECT_ID }}-tfstate"
+          if ! terraform output -json firebase_web_config > ../web-config.json 2>/dev/null || [ "$(cat ../web-config.json)" = "null" ]; then
+            echo "::error::Todavía no hay infraestructura: aplica primero el workflow «infra» (docs/SETUP.md, paso 5)."; exit 1
+          fi
+          terraform output -raw site_id > ../site-id.txt
+      - name: Generar firebase-config.js y apuntar Hosting al sitio
+        run: |
+          { echo "// Generado por el despliegue a partir de las salidas de Terraform (no es secreto)."; echo "export const firebaseConfig = $(cat web-config.json);"; } > public/js/firebase-config.js
+          jq --arg s "$(cat site-id.txt)" '.hosting.site = $s' firebase.json > firebase.deploy.json && mv firebase.deploy.json firebase.json
+      - name: Desplegar web y reglas
+        run: npx firebase deploy --only hosting,database --project "${{ vars.GCP_PROJECT_ID }}" --non-interactive

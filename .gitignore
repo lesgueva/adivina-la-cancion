@@ -1,0 +1,11 @@
+node_modules/
+public/js/vendor/
+*.log
+firebase-debug.log
+database-debug.log
+.firebase/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+test-results/

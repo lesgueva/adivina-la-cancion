@@ -1,0 +1,38 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: Pruebas (reglas, lógica y partidas con emulador)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4          # el emulador de la base de datos necesita Java
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+
+  terraform:
+    name: Terraform (formato y validación)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive bootstrap infra
+      - name: Validar infra
+        working-directory: infra
+        run: terraform init -backend=false -input=false && terraform validate
+      - name: Validar bootstrap
+        working-directory: bootstrap
+        run: terraform init -backend=false -input=false && terraform validate
